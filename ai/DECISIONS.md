@@ -26,10 +26,9 @@
 - 정상 흐름(`run.status=failed`)에서는 항상 null. 값이 들어와도 프롬프트에 쓰지 않는다.
 - `error`/`timeout`은 C의 `canUseCoach`가 거절하므로 B가 처리하지 않는다.
 
-## 6. `validateFeedback` 반환 — **팀 확인 필요 (C)**
-- 반환: `{ valid, data, errors }`.
+## 6. `validateFeedback` 반환
+- validateFeedback 반환은 shared/types.ts의 FeedbackValidation({ valid, sanitized })을 따른다. 유효하지 않으면 sanitized=null. errors 필드는 두지 않는다.
 - `reason`: 앞뒤 공백 제거 후 1~`MAX_REASON_LENGTH`자. `verificationNote`는 선택이며 값이 있으면 같은 규칙.
-- CONTRACT는 "유효 여부 및 정제 데이터"로만 정의했으므로 C가 이 형태로 받아 저장해도 되는지 확인한다.
 
 ## 7. 현재 함수 통과 판정 — **팀 확인 필요 (C)**
 - `lastPassedAt`이 null이 아니고 `functionStartedAt` 이후이면 현재 함수를 통과한 것으로 본다.
