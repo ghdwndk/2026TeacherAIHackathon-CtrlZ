@@ -1,0 +1,19 @@
+{
+  "name": "ctrlz-ai-coding-buddy",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Ctrl+Z AI 코딩 짝꿍",
+  "type": "module",
+  "engines": {
+    "node": "^22.12.0 || ^24.0.0 || >=26.0.0"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
