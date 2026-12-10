@@ -1,1 +1,1 @@
-# 2026TeacherAIHackathon-Ctrl-Z
+# 2026TeacherAIHackathon-CtrlZ
