@@ -38,6 +38,8 @@ function failure(
     errorType,
     errorMessage,
     errorLine: line,
+    checks: null,
+    callChecks: [],
     durationMs,
     ...extra,
   };
@@ -59,6 +61,8 @@ interface RawResult {
   calls: PythonValue[];
   error: { type: string; line: number | null } | null;
   failedCallIndex: number | null;
+  checks: number | null;
+  callChecks: number[];
 }
 
 function validCalls(calls: PythonCall[]): boolean {
@@ -147,7 +151,7 @@ export async function executePython(
           () => finish(failure('timeout', 'Timeout', null, timeoutMs)),
           timeoutMs,
         );
-        child.stdin.write(`${JSON.stringify({ code, calls, maxOutputBytes: MAX_OUTPUT_BYTES })}\n`);
+        child.stdin.write(`${JSON.stringify({ code, calls, maxOutputBytes: MAX_OUTPUT_BYTES, countChecks: options.countChecks === true })}\n`);
         return;
       }
       if (message.type === 'result' && typeof message.payload === 'string') {
@@ -201,6 +205,8 @@ function toResult(payload: string, durationMs: number): ExecutePythonResult {
       errorType: null,
       errorMessage: null,
       errorLine: null,
+      checks: raw.checks,
+      callChecks: raw.callChecks,
       durationMs,
     };
   }
@@ -210,7 +216,7 @@ function toResult(payload: string, durationMs: number): ExecutePythonResult {
     raw.error.type,
     raw.error.line,
     durationMs,
-    { stdout: raw.stdout, calls: raw.calls, failedCallIndex: raw.failedCallIndex },
+    { stdout: raw.stdout, calls: raw.calls, failedCallIndex: raw.failedCallIndex, checks: raw.checks, callChecks: raw.callChecks },
   );
   return result;
 }

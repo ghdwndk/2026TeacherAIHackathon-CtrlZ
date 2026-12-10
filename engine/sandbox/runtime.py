@@ -3,6 +3,7 @@
 실제 격리는 호스트가 띄우는 별도 Node 프로세스의 권한 제한(--permission)·강제 종료가 담당한다.
 여기의 import 허용 목록/빌트인 제한은 실수와 단순 시도를 막는 보조 장치이다.
 """
+import ast as _ast
 import builtins as _builtins
 import json as _json
 import math as _math
@@ -27,6 +28,53 @@ class BlockedOperation(Exception):
 
 class OutputLimitExceeded(BaseException):
     pass
+
+
+_CHECK_NAME = '__ctrlz_check'
+
+
+class _CheckCounter:
+    """if/elif 조건식이 실제로 평가된 횟수. 조건식 값은 그대로 돌려준다."""
+
+    def __init__(self):
+        self.count = 0
+
+    def __call__(self, value):
+        self.count += 1
+        return value
+
+
+class _IfTransformer(_ast.NodeTransformer):
+    """모든 If 문(elif 포함)의 test를 __ctrlz_check(test)로 감싼다.
+
+    test는 호출 인자로 한 번만 평가되므로 단락 평가·부작용·반환값이 바뀌지 않는다.
+    else는 test가 없고, 실행되지 않은 분기의 test는 평가되지 않아 계산되지 않는다.
+    IfExp, while, 컴프리헨션의 if, match-case 가드는 변환하지 않는다.
+    """
+
+    def visit_If(self, node):
+        self.generic_visit(node)
+        node.test = _ast.copy_location(
+            _ast.Call(func=_ast.Name(id=_CHECK_NAME, ctx=_ast.Load()), args=[node.test], keywords=[]),
+            node.test,
+        )
+        return node
+
+
+def _instrument(source):
+    """계측된 코드 객체를 반환한다. 계측 불가면 None. 문법 오류는 그대로 올린다."""
+    tree = _ast.parse(source, '<student>', 'exec')
+    for sub in _ast.walk(tree):
+        if (isinstance(sub, _ast.Name) and sub.id == _CHECK_NAME) or (
+            isinstance(sub, _ast.arg) and sub.arg == _CHECK_NAME
+        ):
+            return None
+    try:
+        tree = _IfTransformer().visit(tree)
+        _ast.fix_missing_locations(tree)
+        return _real_compile(tree, '<student>', 'exec')
+    except Exception:
+        return None
 
 
 class _Output:
@@ -116,35 +164,49 @@ def _convert(value):
 def __ctrlz_run(job_json):
     job = _json.loads(job_json)
     out = _Output(int(job['maxOutputBytes']))
-    result = {'stdout': '', 'calls': [], 'error': None, 'failedCallIndex': None}
+    result = {'stdout': '', 'calls': [], 'error': None, 'failedCallIndex': None,
+              'checks': None, 'callChecks': []}
     old_out, old_err = _sys.stdout, _sys.stderr
     _sys.stdout, _sys.stderr = out, _Discard()
     try:
+        counter = None
         try:
-            code_obj = _real_compile(job['code'], '<student>', 'exec')
+            if job.get('countChecks'):
+                code_obj = _instrument(job['code'])
+                if code_obj is not None:
+                    counter = _CheckCounter()
+            if counter is None:
+                code_obj = _real_compile(job['code'], '<student>', 'exec')
         except SyntaxError as exc:
             result['error'] = _describe(exc)
             result['error']['type'] = 'SyntaxError'
             return _finish(result, out)
 
         namespace = {'__builtins__': _student_builtins(), '__name__': '__student__'}
+        if counter is not None:
+            namespace[_CHECK_NAME] = counter
         try:
             _real_exec(code_obj, namespace)
         except BaseException as exc:
             result['error'] = _describe(exc)
+            result['checks'] = counter.count if counter is not None else None
             return _finish(result, out)
 
         for index, call in enumerate(job.get('calls') or []):
+            before = counter.count if counter is not None else 0
             try:
                 function = namespace.get(call['functionName'])
                 if not callable(function):
                     raise NameError('function not defined')
                 value = function(*call['args'])
                 result['calls'].append(_convert(value))
+                if counter is not None:
+                    result['callChecks'].append(counter.count - before)
             except BaseException as exc:
                 result['error'] = _describe(exc)
                 result['failedCallIndex'] = index
                 break
+        result['checks'] = counter.count if counter is not None else None
         return _finish(result, out)
     except BaseException as exc:
         result['error'] = {'type': 'InternalError', 'line': None}

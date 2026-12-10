@@ -27,6 +27,8 @@ export interface ExecutePythonOptions {
   calls?: PythonCall[];
   /** 실행 시간 제한(ms). 기본값은 shared의 EXEC_TIMEOUT_MS. 엔진 로딩 시간은 제외. */
   timeoutMs?: number;
+  /** true면 if/elif 조건식 평가 횟수를 AST 계측으로 센다(프로토타입). */
+  countChecks?: boolean;
 }
 
 export interface ExecutePythonResult {
@@ -41,5 +43,9 @@ export interface ExecutePythonResult {
   errorType: string | null;
   errorMessage: string | null;
   errorLine: number | null;
+  /** countChecks 요청 시 전체 조건 검사 횟수. 계측하지 않았거나 불가능하면 null(0과 구분). */
+  checks: number | null;
+  /** 완료된 호출별 조건 검사 횟수. */
+  callChecks: number[];
   durationMs: number;
 }
