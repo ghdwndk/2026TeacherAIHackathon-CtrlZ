@@ -58,7 +58,11 @@
 - `package.json`, `tsconfig.json`, Vitest 설정도 같은 scaffold에 포함되는지 확인한다.
 
 ## 13. LLM 제공자와 환경변수 — **팀 확인 필요 (.env.example)**
-- 제공자: Azure OpenAI 또는 OpenAI. 공식 `openai` npm 패키지 하나로 두 제공자를 지원하는 어댑터를 만든다.
+- 제공자: Azure OpenAI 또는 OpenAI. (3단계 변경) 새 npm 패키지를 추가하지 않고 Node.js 내장 `fetch`로 Chat Completions API를 호출하는 어댑터 하나로 두 제공자를 지원한다. `openai` 패키지는 쓰지 않는다.
+- OpenAI: `POST https://api.openai.com/v1/chat/completions`, `Authorization: Bearer AI_API_KEY`, 모델은 `AI_MODEL`.
+- Azure(`AI_PROVIDER=azure`): `POST {AZURE_OPENAI_ENDPOINT}/openai/deployments/{AI_MODEL}/chat/completions?api-version={AZURE_OPENAI_API_VERSION}`, `api-key` 헤더. 배포 이름은 `AI_MODEL`.
+- 환경 변수는 호출 시점에 읽고, 없으면 `LlmConfigError`. 키와 요청 원문은 로그에 남기지 않는다.
+- 시간 제한: `AbortController`, 기본 `LLM_DEFAULT_TIMEOUT_MS = 15000`(ai/llm/client.ts). 통신 실패·시간 초과는 `AiUnavailableError`(ai/errors.ts).
 - 환경변수: `AI_API_KEY`, `AI_MODEL`(CONTRACT 기본안) + Azure 사용 시 `AI_PROVIDER=azure`, `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_VERSION` 추가.
 - CONTRACT 2장은 제공자와 모델을 미확정으로 적었고 Azure용 변수는 정의하지 않았다. `.env.example`(빈 예시)에 위 변수를 추가해야 하며, 누가 추가하는지 확인한다.
 
