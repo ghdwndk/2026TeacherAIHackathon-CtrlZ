@@ -71,5 +71,13 @@
 - 실제 API 평가는 하루 최대 2회. 결과에 API 호출 횟수와 모델 이름을 기록한다.
 - mock 평가 결과를 실제 AI 품질로 표시하지 않는다.
 
+## 15. 5·6단계 구현 해석
+- 현재 함수 통과: `lastPassedAt >= functionStartedAt`(같은 시각 포함)이면 통과.
+- `verificationNote` 최대 길이는 `MAX_REASON_LENGTH`를 쓴다(별도 상수 없음).
+- `rankStuckPairs`의 `now`가 유효한 ISO 시각이 아니면 `RangeError`를 던진다(서버 입력 오류로 간주).
+- `functionStartedAt`이 파싱 불가 문자열이면 `missing_function_started_at`으로 처리한다.
+- 시작 시각이 `now`보다 미래이면 `stuckSeconds=0`.
+- 4단계(의미 검증)는 7단계 실제 API 품질 측정 후 필요 여부를 결정한다. 7단계는 AI 제공자·키 확정 후 진행한다.
+
 ## 아직 정해지지 않은 항목
 - 평가 결과 문서의 세부 형식(표 구성)과 대회 규칙(사전 개발·AI 도구 허용 범위)은 답변이 없어 미정이다.
