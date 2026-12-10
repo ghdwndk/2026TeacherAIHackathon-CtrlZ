@@ -69,6 +69,12 @@ export interface ExecutePythonResult {
   checks: number | null;
   /** 완료된 호출별 조건 검사 횟수. */
   callChecks: number[];
+  /** 계측 불가 사유(reserved_identifier | unsupported_syntax | instrumentation_failed | counter_tampered). */
+  checksReason: string | null;
+  /** 최상위 함수 이름별 조건 검사 횟수(예: agePrice, weekendDiscount). 측정 불가면 null. */
+  checksByFunction: Record<string, number> | null;
+  /** 호출별 함수 이름별 조건 검사 횟수. */
+  callChecksByFunction: Array<Record<string, number>>;
   /** analyzeOnly 요청 시의 구조 분석 결과. */
   analysis: CodeAnalysis | null;
   durationMs: number;

@@ -22,11 +22,11 @@ const DISCOUNT_OK = `def weekendDiscount(price, isWeekend):
 `;
 
 suite('runTests', () => {
-  it('정답 코드는 전체 통과하고 checks는 null이다', async () => {
+  it('정답 코드는 전체 통과하고 checks는 실제 조건 검사 횟수이다', async () => {
     const age = await runTests(AGE_OK, 'agePrice', getCommonTests('agePrice'));
     expect(age).toEqual({
       status: 'passed', passedCount: 6, totalCount: 6, failedInputs: [],
-      errorType: null, errorMessage: null, stdout: '', checks: null,
+      errorType: null, errorMessage: null, stdout: '', checks: 10,
     });
     const discount = await runTests(DISCOUNT_OK, 'weekendDiscount', getCommonTests('weekendDiscount'));
     expect(discount.status).toBe('passed');

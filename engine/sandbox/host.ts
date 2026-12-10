@@ -41,9 +41,12 @@ function failure(
     errorLine: line,
     checks: null,
     callChecks: [],
-    analysis: null,
+    checksReason: null,
+    checksByFunction: null,
+    callChecksByFunction: [],
     durationMs,
     ...extra,
+    analysis: extra.analysis ?? null,
   };
 }
 
@@ -65,6 +68,9 @@ interface RawResult {
   failedCallIndex: number | null;
   checks: number | null;
   callChecks: number[];
+  checksReason?: string | null;
+  checksByFunction?: Record<string, number> | null;
+  callChecksByFunction?: Array<Record<string, number>>;
   analysis?: CodeAnalysis;
 }
 
@@ -233,6 +239,9 @@ function toResult(payload: string, durationMs: number): ExecutePythonResult {
       errorLine: null,
       checks: raw.checks,
       callChecks: raw.callChecks,
+      checksReason: raw.checksReason ?? null,
+      checksByFunction: raw.checksByFunction ?? null,
+      callChecksByFunction: raw.callChecksByFunction ?? [],
       analysis: raw.analysis ?? null,
       durationMs,
     };
@@ -243,7 +252,16 @@ function toResult(payload: string, durationMs: number): ExecutePythonResult {
     raw.error.type,
     raw.error.line,
     durationMs,
-    { stdout: raw.stdout, calls: raw.calls, failedCallIndex: raw.failedCallIndex, checks: raw.checks, callChecks: raw.callChecks },
+    {
+      stdout: raw.stdout,
+      calls: raw.calls,
+      failedCallIndex: raw.failedCallIndex,
+      checks: raw.checks,
+      callChecks: raw.callChecks,
+      checksReason: raw.checksReason ?? null,
+      checksByFunction: raw.checksByFunction ?? null,
+      callChecksByFunction: raw.callChecksByFunction ?? [],
+    },
   );
   return result;
 }

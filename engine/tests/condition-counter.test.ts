@@ -115,20 +115,21 @@ def g(x):
     expect(counted.checks).toBe(counted.callChecks.reduce((a, b) => a + b, 0));
   }, 80000);
 
-  it('while·삼항·컴프리헨션의 if는 계산하지 않는다(문서화된 한계)', async () => {
-    const code = `
-def f(x):
-    n = 0
-    while n < 3:
-        n += 1
-    y = 1 if x else 2
-    z = [i for i in range(3) if i > 0]
-    return n + y + len(z)
-`;
-    const r = await executePython(code, { countChecks: true, calls: calls('f', 1) });
-    expect(r.calls[0]?.value).toBe(6);
-    expect(r.checks).toBe(0);
-  }, 40000);
+  it('while은 계산하지 않고, 삼항·컴프리헨션 if는 측정 불가로 처리한다', async () => {
+    const loop = await executePython('def f(x):\n    n = 0\n    while n < 3:\n        n += 1\n    return n', {
+      countChecks: true,
+      calls: calls('f', 1),
+    });
+    expect(loop.calls[0]?.value).toBe(3);
+    expect(loop.checks).toBe(0);
+    const ternary = await executePython('def f(x):\n    return 1 if x else 2', {
+      countChecks: true,
+      calls: calls('f', 1),
+    });
+    expect(ternary.calls[0]?.value).toBe(1);
+    expect(ternary.checks).toBeNull();
+    expect(ternary.checksReason).toBe('unsupported_syntax');
+  }, 60000);
 
   it('예약 이름을 쓰면 계측 불가(null)로 두고 코드는 그대로 실행한다', async () => {
     const r = await executePython('__ctrlz_check = 1\ndef f(x):\n    if x:\n        return 1\n    return 0', {

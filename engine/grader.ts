@@ -53,6 +53,7 @@ export async function runTests(
   const exec = await executePython(code, {
     calls: tests.map((test) => ({ functionName: functionId, args: test.input })),
     isolateCalls: true,
+    countChecks: true,
   });
 
   let passedCount = 0;
@@ -72,7 +73,8 @@ export async function runTests(
     totalCount: tests.length,
     failedInputs,
     stdout: exec.stdout,
-    checks: null,
+    // 계측이 불가능하면 null이며, 정확성 판정에는 영향을 주지 않는다.
+    checks: exec.checks,
   };
 
   if (exec.status === 'ok') {
