@@ -18,6 +18,7 @@ import type {
   PythonCall,
   PythonExecStatus,
   PythonValue,
+  CodeAnalysis,
 } from './types';
 
 const FUNCTION_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
@@ -40,6 +41,7 @@ function failure(
     errorLine: line,
     checks: null,
     callChecks: [],
+    analysis: null,
     durationMs,
     ...extra,
   };
@@ -63,6 +65,7 @@ interface RawResult {
   failedCallIndex: number | null;
   checks: number | null;
   callChecks: number[];
+  analysis?: CodeAnalysis;
 }
 
 function validCalls(calls: PythonCall[]): boolean {
@@ -172,6 +175,7 @@ export async function executePython(
             maxOutputBytes: MAX_OUTPUT_BYTES,
             countChecks: options.countChecks === true,
             isolateCalls: options.isolateCalls === true,
+            analyzeOnly: options.analyzeOnly === true,
           })}\n`,
         );
         return;
@@ -229,6 +233,7 @@ function toResult(payload: string, durationMs: number): ExecutePythonResult {
       errorLine: null,
       checks: raw.checks,
       callChecks: raw.callChecks,
+      analysis: raw.analysis ?? null,
       durationMs,
     };
   }

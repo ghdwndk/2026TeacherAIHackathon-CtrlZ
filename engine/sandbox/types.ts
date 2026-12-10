@@ -31,6 +31,26 @@ export interface ExecutePythonOptions {
   countChecks?: boolean;
   /** true면 호출마다 코드를 새 전역 네임스페이스에서 다시 실행해 호출 간 상태를 분리한다. */
   isolateCalls?: boolean;
+  /** true면 코드를 실행하지 않고 구조만 분석한다(함수 결합 검증용). */
+  analyzeOnly?: boolean;
+}
+
+export interface CodeAnalysisItem {
+  kind: 'def' | 'docstring' | 'pass' | 'importMath' | 'other';
+  name?: string;
+  params?: string[];
+  /** 기본값·가변 인자·키워드 전용·비동기가 없는 단순 시그니처 */
+  simple?: boolean;
+  decorated?: boolean;
+  usesGlobal?: boolean;
+}
+
+export interface CodeAnalysis {
+  syntaxError: boolean;
+  line: number | null;
+  items?: CodeAnalysisItem[];
+  /** 엔진 예약 식별자 중 코드에서 사용된 것 */
+  reserved?: string[];
 }
 
 export interface ExecutePythonResult {
@@ -49,5 +69,7 @@ export interface ExecutePythonResult {
   checks: number | null;
   /** 완료된 호출별 조건 검사 횟수. */
   callChecks: number[];
+  /** analyzeOnly 요청 시의 구조 분석 결과. */
+  analysis: CodeAnalysis | null;
   durationMs: number;
 }

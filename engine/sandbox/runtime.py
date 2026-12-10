@@ -168,8 +168,60 @@ def _fresh_namespace(counter):
     return namespace
 
 
+_RESERVED_NAMES = frozenset(['finalPrice'])
+
+
+def _analyze(source):
+    """코드를 실행하지 않고 AST로 최상위 구조만 조사한다(함수 결합 검증용)."""
+    try:
+        tree = _ast.parse(source, '<student>', 'exec')
+    except SyntaxError as exc:
+        return {'syntaxError': True, 'line': exc.lineno}
+    except Exception:
+        return {'syntaxError': True, 'line': None}
+
+    items = []
+    for node in tree.body:
+        if isinstance(node, (_ast.FunctionDef, _ast.AsyncFunctionDef)):
+            args = node.args
+            has_global = any(isinstance(sub, (_ast.Global, _ast.Nonlocal)) for sub in _ast.walk(node))
+            items.append({
+                'kind': 'def',
+                'name': node.name,
+                'params': [a.arg for a in list(args.posonlyargs) + list(args.args)],
+                'simple': not (args.vararg or args.kwarg or args.kwonlyargs or args.defaults
+                               or args.posonlyargs or isinstance(node, _ast.AsyncFunctionDef)),
+                'decorated': bool(node.decorator_list),
+                'usesGlobal': has_global,
+            })
+        elif (isinstance(node, _ast.Expr) and isinstance(node.value, _ast.Constant)
+              and isinstance(node.value.value, str)):
+            items.append({'kind': 'docstring'})
+        elif isinstance(node, _ast.Pass):
+            items.append({'kind': 'pass'})
+        elif (isinstance(node, _ast.Import) and len(node.names) == 1
+              and node.names[0].name == 'math' and node.names[0].asname is None):
+            items.append({'kind': 'importMath'})
+        else:
+            items.append({'kind': 'other'})
+
+    used = set()
+    for sub in _ast.walk(tree):
+        if isinstance(sub, _ast.Name):
+            used.add(sub.id)
+        elif isinstance(sub, _ast.arg):
+            used.add(sub.arg)
+        elif isinstance(sub, (_ast.FunctionDef, _ast.AsyncFunctionDef, _ast.ClassDef)):
+            used.add(sub.name)
+    reserved = sorted(n for n in used if n in _RESERVED_NAMES or n.startswith('__ctrlz'))
+    return {'syntaxError': False, 'line': None, 'items': items, 'reserved': reserved}
+
+
 def __ctrlz_run(job_json):
     job = _json.loads(job_json)
+    if job.get('analyzeOnly'):
+        return _json.dumps({'stdout': '', 'calls': [], 'error': None, 'failedCallIndex': None,
+                            'checks': None, 'callChecks': [], 'analysis': _analyze(job['code'])})
     out = _Output(int(job['maxOutputBytes']))
     result = {'stdout': '', 'calls': [], 'error': None, 'failedCallIndex': None,
               'checks': None, 'callChecks': []}
