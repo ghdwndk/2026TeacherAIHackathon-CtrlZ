@@ -1,0 +1,45 @@
+// Python 실행 환경 공개 타입. 채점·계측은 이후 단계에서 이 결과를 사용한다.
+
+/** 학생 함수 호출에 넘길 수 있는 인자(JSON 안전 값). */
+export type PythonArg = number | boolean | string;
+
+export interface PythonCall {
+  functionName: string;
+  args: PythonArg[];
+}
+
+/**
+ * Python 반환값. JSON 변환 이전의 Python 타입(type)을 함께 보존한다.
+ * - int: 정밀도 손실 없이 표현 불가(안전 정수 범위 밖)이면 value=null
+ * - float: 유한한 값만 value, NaN/무한대는 null
+ * - bool은 int와 구분된다.
+ * - none/other는 value=null
+ */
+export interface PythonValue {
+  type: 'int' | 'bool' | 'float' | 'str' | 'none' | 'other';
+  value: number | boolean | string | null;
+}
+
+export type PythonExecStatus = 'ok' | 'syntaxError' | 'runtimeError' | 'timeout' | 'unavailable';
+
+export interface ExecutePythonOptions {
+  /** 순서대로 호출할 학생 함수. 오류가 나면 그 호출에서 중단한다. */
+  calls?: PythonCall[];
+  /** 실행 시간 제한(ms). 기본값은 shared의 EXEC_TIMEOUT_MS. 엔진 로딩 시간은 제외. */
+  timeoutMs?: number;
+}
+
+export interface ExecutePythonResult {
+  status: PythonExecStatus;
+  /** 학생이 print()로 출력한 내용(MAX_OUTPUT_BYTES 이내). 타임아웃/비정상 종료 시 빈 문자열. */
+  stdout: string;
+  /** 오류 전까지 완료한 호출의 반환값. */
+  calls: PythonValue[];
+  /** 오류가 난 호출의 인덱스(코드 실행 단계 오류면 null). */
+  failedCallIndex: number | null;
+  /** status가 ok가 아닐 때의 정제된 오류 유형/메시지(한국어). 스택 트레이스·경로 미포함. */
+  errorType: string | null;
+  errorMessage: string | null;
+  errorLine: number | null;
+  durationMs: number;
+}
