@@ -1,7 +1,7 @@
 // 샌드박스 자식 프로세스 진입점. 일반 JS(.mjs)로 작성해 TS 변환 없이 `node --permission`으로 실행한다.
 // 프로토콜: stdout에 JSON 한 줄씩 출력({type:'ready'} → 작업 수신 후 {type:'result'}).
 // 학생 print 출력은 Pyodide 안에서 수집하므로 이 프로세스의 실제 stdout에는 쓰지 않는다.
-import { constants as fsConstants, readFileSync } from 'node:fs';
+import { constants as fsConstants, readFileSync, writeSync } from 'node:fs';
 
 const [, , pyodideUrl, runtimePath] = process.argv;
 
@@ -41,6 +41,10 @@ try {
     fullStdLib: false,
   });
   pyodide.runPython(readFileSync(runtimePath, 'utf8'));
+  // 호출이 하나 끝날 때마다 반환값을 호스트에 알려, 시간 초과로 종료돼도 완료분을 보존한다.
+  pyodide.globals.set('__ctrlz_progress', (value) => {
+    writeSync(1, `${JSON.stringify({ type: 'progress', value })}\n`);
+  });
   const run = pyodide.globals.get('__ctrlz_run');
   send({ type: 'ready' });
   const job = await readLine();

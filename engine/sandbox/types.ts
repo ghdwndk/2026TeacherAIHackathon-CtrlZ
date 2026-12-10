@@ -29,6 +29,8 @@ export interface ExecutePythonOptions {
   timeoutMs?: number;
   /** true면 if/elif 조건식 평가 횟수를 AST 계측으로 센다(프로토타입). */
   countChecks?: boolean;
+  /** true면 호출마다 코드를 새 전역 네임스페이스에서 다시 실행해 호출 간 상태를 분리한다. */
+  isolateCalls?: boolean;
 }
 
 export interface ExecutePythonResult {

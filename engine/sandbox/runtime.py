@@ -161,6 +161,13 @@ def _convert(value):
     return {'type': 'other', 'value': None}
 
 
+def _fresh_namespace(counter):
+    namespace = {'__builtins__': _student_builtins(), '__name__': '__student__'}
+    if counter is not None:
+        namespace[_CHECK_NAME] = counter
+    return namespace
+
+
 def __ctrlz_run(job_json):
     job = _json.loads(job_json)
     out = _Output(int(job['maxOutputBytes']))
@@ -182,9 +189,8 @@ def __ctrlz_run(job_json):
             result['error']['type'] = 'SyntaxError'
             return _finish(result, out)
 
-        namespace = {'__builtins__': _student_builtins(), '__name__': '__student__'}
-        if counter is not None:
-            namespace[_CHECK_NAME] = counter
+        namespace = _fresh_namespace(counter)
+        progress = globals().get('__ctrlz_progress')
         try:
             _real_exec(code_obj, namespace)
         except BaseException as exc:
@@ -195,13 +201,19 @@ def __ctrlz_run(job_json):
         for index, call in enumerate(job.get('calls') or []):
             before = counter.count if counter is not None else 0
             try:
+                if job.get('isolateCalls') and index > 0:
+                    namespace = _fresh_namespace(counter)
+                    _real_exec(code_obj, namespace)
                 function = namespace.get(call['functionName'])
                 if not callable(function):
                     raise NameError('function not defined')
                 value = function(*call['args'])
-                result['calls'].append(_convert(value))
+                converted = _convert(value)
+                result['calls'].append(converted)
                 if counter is not None:
                     result['callChecks'].append(counter.count - before)
+                if progress is not None:
+                    progress(_json.dumps(converted))
             except BaseException as exc:
                 result['error'] = _describe(exc)
                 result['failedCallIndex'] = index

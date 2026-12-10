@@ -134,31 +134,53 @@ export async function executePython(
     }
 
     const elapsed = (): number => Date.now() - (jobStartedAt ?? startedAt);
+    const partialCalls: PythonValue[] = [];
+    const partial = (): Partial<ExecutePythonResult> =>
+      jobStartedAt === null
+        ? {}
+        : { calls: [...partialCalls], failedCallIndex: partialCalls.length < calls.length ? partialCalls.length : null };
 
     function handleLine(line: string): void {
-      let message: { type?: string; payload?: string };
+      let message: { type?: string; payload?: string; value?: string };
       try {
-        message = JSON.parse(line) as { type?: string; payload?: string };
+        message = JSON.parse(line) as { type?: string; payload?: string; value?: string };
       } catch {
-        finish(failure('runtimeError', 'SandboxCrashed', null, elapsed()));
+        finish(failure('runtimeError', 'SandboxCrashed', null, elapsed(), partial()));
         return;
+      }
+      if (message.type === 'progress' && jobStartedAt !== null && typeof message.value === 'string') {
+        try {
+          partialCalls.push(JSON.parse(message.value) as PythonValue);
+          return;
+        } catch {
+          finish(failure('runtimeError', 'SandboxCrashed', null, elapsed(), partial()));
+          return;
+        }
       }
       if (message.type === 'ready' && jobStartedAt === null) {
         if (loadTimer) clearTimeout(loadTimer);
         loadTimer = null;
         jobStartedAt = Date.now();
         execTimer = setTimeout(
-          () => finish(failure('timeout', 'Timeout', null, timeoutMs)),
+          () => finish(failure('timeout', 'Timeout', null, timeoutMs, partial())),
           timeoutMs,
         );
-        child.stdin.write(`${JSON.stringify({ code, calls, maxOutputBytes: MAX_OUTPUT_BYTES, countChecks: options.countChecks === true })}\n`);
+        child.stdin.write(
+          `${JSON.stringify({
+            code,
+            calls,
+            maxOutputBytes: MAX_OUTPUT_BYTES,
+            countChecks: options.countChecks === true,
+            isolateCalls: options.isolateCalls === true,
+          })}\n`,
+        );
         return;
       }
       if (message.type === 'result' && typeof message.payload === 'string') {
         finish(toResult(message.payload, elapsed()));
         return;
       }
-      finish(failure('runtimeError', 'SandboxCrashed', null, elapsed()));
+      finish(failure('runtimeError', 'SandboxCrashed', null, elapsed(), partial()));
     }
 
     child.stdout.setEncoding('utf8');
@@ -183,7 +205,7 @@ export async function executePython(
       if (jobStartedAt === null) {
         finish(failure('unavailable', 'SandboxUnavailable', null, 0));
       } else {
-        finish(failure('runtimeError', 'SandboxCrashed', null, elapsed()));
+        finish(failure('runtimeError', 'SandboxCrashed', null, elapsed(), partial()));
       }
     });
   });
