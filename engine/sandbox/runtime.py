@@ -8,6 +8,7 @@ import builtins as _builtins
 import json as _json
 import math as _math
 import sys as _sys
+import time as _time
 
 _real_import = _builtins.__import__
 _real_compile = _builtins.compile
@@ -20,6 +21,7 @@ _REMOVED_BUILTINS = (
 )
 _MAX_SAFE_INT = 2 ** 53 - 1
 _MAX_STR_LEN = 200
+_MAX_LIST_LEN = 1000
 
 
 class BlockedOperation(Exception):
@@ -31,24 +33,20 @@ class OutputLimitExceeded(BaseException):
 
 
 _CHECK_NAME = '__ctrlz_check'
+_LOOP_NAME = '__ctrlz_loop'
+_CALL_NAME = '__ctrlz_call'
 _RESERVED_PREFIX = '__ctrlz'
 _MODULE_OWNER = '<module>'
 
 
-class _CheckCounter:
-    """if/elif 조건식이 실제로 평가된 횟수. 조건식 값은 그대로 돌려준다.
-
-    owner는 조건식이 속한 최상위 함수 이름이며, 함수별(agePrice/weekendDiscount) 구분에 쓴다.
-    """
-
+class _Tally:
     def __init__(self):
         self.count = 0
         self.by_function = {}
 
-    def __call__(self, value, owner=_MODULE_OWNER):
+    def _hit(self, owner):
         self.count += 1
         self.by_function[owner] = self.by_function.get(owner, 0) + 1
-        return value
 
     def snapshot(self):
         return self.count, dict(self.by_function)
@@ -59,41 +57,99 @@ class _CheckCounter:
         return self.count - count, delta
 
 
-class _IfTransformer(_ast.NodeTransformer):
-    """모든 If 문(elif 포함)의 test를 __ctrlz_check(test, owner)로 감싼다.
+class _CheckCounter(_Tally):
+    """if/elif 조건식이 실제로 평가된 횟수. 조건식 값은 그대로 돌려준다.
 
-    test는 호출 인자로 한 번만 평가되므로 단락 평가·부작용·반환값이 바뀌지 않는다.
-    else는 test가 없고, 실행되지 않은 분기의 test는 평가되지 않아 계산되지 않는다.
+    owner는 조건식이 속한 최상위 함수 이름이며, 함수별(agePrice/weekendDiscount) 구분에 쓴다.
+    """
+
+    def __call__(self, value, owner=_MODULE_OWNER):
+        self._hit(owner)
+        return value
+
+
+class _EventCounter(_Tally):
+    """반복문 본문 진입/학생 함수 진입 횟수. 값을 돌려주지 않는다.
+
+    skip은 엔진 하네스가 직접 호출하는 진입 함수 이름이며, 그 첫 진입은 세지 않는다.
     """
 
     def __init__(self):
+        _Tally.__init__(self)
+        self.skip = None
+
+    def __call__(self, owner=_MODULE_OWNER):
+        if self.skip is not None and self.skip == owner:
+            self.skip = None
+            return None
+        self._hit(owner)
+        return None
+
+
+class _IfTransformer(_ast.NodeTransformer):
+    """If(elif 포함) 조건식, 반복문 본문, 함수 본문에 계측 호출을 삽입한다.
+
+    조건식은 __ctrlz_check(test, owner)의 인자로 한 번만 평가되므로 단락 평가·부작용·반환값이 바뀌지 않는다.
+    반복문은 본문 첫 문장으로 호출을 넣어 break/continue 이전에 실제로 시작한 반복만 센다(else 절 제외).
+    함수는 본문 첫 문장으로 호출을 넣어 실제 진입한 호출만 센다.
+    """
+
+    def __init__(self, checks=True, loops=False, calls=False):
         self.owner = _MODULE_OWNER
         self.depth = 0
+        self.scope = []
+        self.checks = checks
+        self.loops = loops
+        self.calls = calls
+
+    def _marker(self, name, arg, anchor):
+        stmt = _ast.Expr(value=_ast.Call(
+            func=_ast.Name(id=name, ctx=_ast.Load()),
+            args=[_ast.Constant(value=arg)],
+            keywords=[],
+        ))
+        return _ast.copy_location(stmt, anchor)
 
     def _scope(self, node):
         previous = self.owner
         if self.depth == 0:
             self.owner = node.name
         self.depth += 1
+        self.scope.append(node.name)
         self.generic_visit(node)
+        self.scope.pop()
         self.depth -= 1
         self.owner = previous
+        if self.calls and isinstance(node, _ast.FunctionDef):
+            qualified = '.'.join(self.scope + [node.name])
+            node.body.insert(0, self._marker(_CALL_NAME, qualified, node.body[0]))
         return node
 
     visit_FunctionDef = _scope
     visit_AsyncFunctionDef = _scope
     visit_ClassDef = _scope
 
+    def _loop(self, node):
+        self.generic_visit(node)
+        if self.loops:
+            node.body.insert(0, self._marker(_LOOP_NAME, self.owner, node.body[0]))
+        return node
+
+    visit_For = _loop
+    visit_AsyncFor = _loop
+    visit_While = _loop
+
     def visit_If(self, node):
         self.generic_visit(node)
-        node.test = _ast.copy_location(
-            _ast.Call(
-                func=_ast.Name(id=_CHECK_NAME, ctx=_ast.Load()),
-                args=[node.test, _ast.Constant(value=self.owner)],
-                keywords=[],
-            ),
-            node.test,
-        )
+        if self.checks:
+            node.test = _ast.copy_location(
+                _ast.Call(
+                    func=_ast.Name(id=_CHECK_NAME, ctx=_ast.Load()),
+                    args=[node.test, _ast.Constant(value=self.owner)],
+                    keywords=[],
+                ),
+                node.test,
+            )
         return node
 
 
@@ -136,19 +192,48 @@ def _unsupported_syntax(tree):
     return False
 
 
-def _instrument(source):
-    """(코드 객체, 사유)를 반환한다. 계측 불가면 (None, 사유). 문법 오류는 그대로 올린다."""
+_ASYNC_NODES = tuple(getattr(_ast, n) for n in ('AsyncFunctionDef', 'AsyncFor', 'AsyncWith', 'Await') if hasattr(_ast, n))
+_COMPREHENSIONS = (_ast.ListComp, _ast.SetComp, _ast.DictComp, _ast.GeneratorExp)
+_GENERATORS = (_ast.Yield, _ast.YieldFrom)
+
+
+def _metric_unsupported(tree, metric):
+    """지표별로 정확히 계측할 수 없는 구문이 있으면 사유를 돌려준다(없으면 None)."""
+    if metric == 'checks':
+        return 'unsupported_syntax' if _unsupported_syntax(tree) else None
+    for sub in _ast.walk(tree):
+        if isinstance(sub, _ASYNC_NODES):
+            return 'unsupported_syntax'
+        # 컴프리헨션의 반복은 for/while 문이 아니라 세지 못하므로 과소 계측하지 않도록 측정 불가로 처리한다.
+        if metric == 'loops' and isinstance(sub, _COMPREHENSIONS):
+            return 'unsupported_syntax'
+        # 제너레이터 함수의 본문은 호출 시점이 아니라 지연 실행되어 호출 횟수를 정확히 셀 수 없다.
+        if metric == 'calls' and isinstance(sub, _GENERATORS):
+            return 'unsupported_syntax'
+    return None
+
+
+def _instrument(source, want):
+    """(코드 객체, 계측된 지표 집합, 지표별 불가 사유)를 반환한다. 문법 오류는 그대로 올린다."""
     tree = _ast.parse(source, '<student>', 'exec')
     if _reserved_use(tree):
-        return None, 'reserved_identifier'
-    if _unsupported_syntax(tree):
-        return None, 'unsupported_syntax'
+        return None, set(), {m: 'reserved_identifier' for m in want}
+    enabled = set()
+    reasons = {}
+    for metric in want:
+        reason = _metric_unsupported(tree, metric)
+        if reason is None:
+            enabled.add(metric)
+        else:
+            reasons[metric] = reason
+    if not enabled:
+        return None, enabled, reasons
     try:
-        tree = _IfTransformer().visit(tree)
+        tree = _IfTransformer('checks' in enabled, 'loops' in enabled, 'calls' in enabled).visit(tree)
         _ast.fix_missing_locations(tree)
-        return _real_compile(tree, '<student>', 'exec'), None
+        return _real_compile(tree, '<student>', 'exec'), enabled, reasons
     except Exception:
-        return None, 'instrumentation_failed'
+        return None, set(), {m: 'instrumentation_failed' for m in want}
 
 
 class _Output:
@@ -232,20 +317,26 @@ def _convert(value):
         return {'type': 'float', 'value': value if _math.isfinite(value) else None}
     if kind is str:
         return {'type': 'str', 'value': value[:_MAX_STR_LEN]}
+    if kind is list and len(value) <= _MAX_LIST_LEN and all(type(item) is int and abs(item) <= _MAX_SAFE_INT for item in value):
+        return {'type': 'intArray', 'value': list(value)}
     return {'type': 'other', 'value': None}
 
 
-def _fresh_namespace(counter):
+def _fresh_namespace(tallies):
     namespace = {'__builtins__': _student_builtins(), '__name__': '__student__'}
-    if counter is not None:
-        namespace[_CHECK_NAME] = counter
+    for key, name in _TALLY_NAMES.items():
+        if key in tallies:
+            namespace[name] = tallies[key]
     return namespace
+
+
+_TALLY_NAMES = {'checks': _CHECK_NAME, 'loops': _LOOP_NAME, 'calls': _CALL_NAME}
 
 
 _RESERVED_NAMES = frozenset(['finalPrice'])
 
 
-def _analyze(source):
+def _analyze(source, reserved_names=None):
     """코드를 실행하지 않고 AST로 최상위 구조만 조사한다(함수 결합 검증용)."""
     try:
         tree = _ast.parse(source, '<student>', 'exec')
@@ -287,7 +378,7 @@ def _analyze(source):
             used.add(sub.arg)
         elif isinstance(sub, (_ast.FunctionDef, _ast.AsyncFunctionDef, _ast.ClassDef)):
             used.add(sub.name)
-    reserved = sorted(n for n in used if n in _RESERVED_NAMES or n.startswith('__ctrlz'))
+    reserved = sorted(n for n in used if n in (_RESERVED_NAMES if reserved_names is None else reserved_names) or n.startswith('__ctrlz'))
     return {'syntaxError': False, 'line': None, 'items': items, 'reserved': reserved}
 
 
@@ -295,46 +386,67 @@ def __ctrlz_run(job_json):
     job = _json.loads(job_json)
     if job.get('analyzeOnly'):
         return _json.dumps({'stdout': '', 'calls': [], 'error': None, 'failedCallIndex': None,
-                            'checks': None, 'callChecks': [], 'analysis': _analyze(job['code'])})
+                            'checks': None, 'callChecks': [], 'analysis': _analyze(job['code'], job.get('reservedNames'))})
     out = _Output(int(job['maxOutputBytes']))
     result = {'stdout': '', 'calls': [], 'error': None, 'failedCallIndex': None,
               'checks': None, 'callChecks': [], 'checksReason': None,
-              'checksByFunction': None, 'callChecksByFunction': []}
+              'checksByFunction': None, 'callChecksByFunction': [],
+              'loops': None, 'functionCalls': None, 'callTimesMs': []}
     old_out, old_err = _sys.stdout, _sys.stderr
     _sys.stdout, _sys.stderr = out, _Discard()
     try:
-        counter = None
-        namespace = None
+        want = [key for key, option in (('checks', 'countChecks'), ('loops', 'countLoops'), ('calls', 'countCalls'))
+                if job.get(option)]
+        tallies = {}
+        reasons = {}
         tampered = []
+        namespace = None
+        timing = bool(job.get('timeCalls'))
+
+        def _tally_result(key, tally, reason):
+            if tally is None:
+                return {'total': None, 'byFunction': None, 'perCall': [], 'perCallByFunction': [], 'reason': reason}
+            if tampered or (namespace is not None and namespace.get(_TALLY_NAMES[key]) is not tally):
+                return {'total': None, 'byFunction': None, 'perCall': [], 'perCallByFunction': [],
+                        'reason': 'counter_tampered'}
+            return {'total': tally.count, 'byFunction': dict(tally.by_function), 'perCall': [],
+                    'perCallByFunction': [], 'reason': None}
 
         def _record():
             # 학생 코드가 카운터를 덮어썼다면 측정값을 신뢰하지 않는다.
-            if counter is None:
-                return
-            if tampered or (namespace is not None and namespace.get(_CHECK_NAME) is not counter):
-                result['checks'] = None
-                result['checksByFunction'] = None
-                result['checksReason'] = 'counter_tampered'
-                return
-            result['checks'] = counter.count
-            result['checksByFunction'] = dict(counter.by_function)
+            if want:
+                if 'checks' in want:
+                    info = _tally_result('checks', tallies.get('checks'), reasons.get('checks'))
+                    result['checks'] = info['total']
+                    result['checksByFunction'] = info['byFunction']
+                    result['checksReason'] = info['reason']
+                if 'loops' in want:
+                    result['loops'] = _tally_result('loops', tallies.get('loops'), reasons.get('loops'))
+                    result['loops'].update(perCall=per['loops'], perCallByFunction=per_by['loops'])
+                if 'calls' in want:
+                    result['functionCalls'] = _tally_result('calls', tallies.get('calls'), reasons.get('calls'))
+                    result['functionCalls'].update(perCall=per['calls'], perCallByFunction=per_by['calls'])
+                if tampered:
+                    result['callChecks'] = []
+                    result['callChecksByFunction'] = []
+
+        per = {'loops': [], 'calls': []}
+        per_by = {'loops': [], 'calls': []}
 
         try:
-            if job.get('countChecks'):
-                code_obj, reason = _instrument(job['code'])
+            if want:
+                code_obj, enabled, reasons = _instrument(job['code'], want)
                 if code_obj is not None:
-                    counter = _CheckCounter()
-                else:
-                    result['checksReason'] = reason
-            if counter is None:
+                    for key in enabled:
+                        tallies[key] = _CheckCounter() if key == 'checks' else _EventCounter()
+            if not tallies:
                 code_obj = _real_compile(job['code'], '<student>', 'exec')
         except SyntaxError as exc:
             result['error'] = _describe(exc)
             result['error']['type'] = 'SyntaxError'
-            result['checksReason'] = None
             return _finish(result, out)
 
-        namespace = _fresh_namespace(counter)
+        namespace = _fresh_namespace(tallies)
         progress = globals().get('__ctrlz_progress')
         try:
             _real_exec(code_obj, namespace)
@@ -346,21 +458,34 @@ def __ctrlz_run(job_json):
         for index, call in enumerate(job.get('calls') or []):
             try:
                 if job.get('isolateCalls') and index > 0:
-                    namespace = _fresh_namespace(counter)
+                    namespace = _fresh_namespace(tallies)
                     _real_exec(code_obj, namespace)
-                snap = counter.snapshot() if counter is not None else None
+                snaps = {key: tally.snapshot() for key, tally in tallies.items()}
                 function = namespace.get(call['functionName'])
                 if not callable(function):
                     raise NameError('function not defined')
-                value = function(*call['args'])
+                if 'calls' in tallies:
+                    tallies['calls'].skip = call['functionName']
+                started = _time.perf_counter_ns() if timing else 0
+                try:
+                    value = function(*call['args'])
+                finally:
+                    if timing:
+                        result['callTimesMs'].append((_time.perf_counter_ns() - started) / 1000000.0)
+                    if 'calls' in tallies:
+                        tallies['calls'].skip = None
                 converted = _convert(value)
                 result['calls'].append(converted)
-                if counter is not None:
-                    if namespace.get(_CHECK_NAME) is not counter:
+                for key, tally in tallies.items():
+                    if namespace.get(_TALLY_NAMES[key]) is not tally:
                         tampered.append(True)
-                    delta, by = counter.since(snap)
-                    result['callChecks'].append(delta)
-                    result['callChecksByFunction'].append(by)
+                    delta, by = tally.since(snaps[key])
+                    if key == 'checks':
+                        result['callChecks'].append(delta)
+                        result['callChecksByFunction'].append(by)
+                    else:
+                        per[key].append(delta)
+                        per_by[key].append(by)
                 if progress is not None:
                     progress(_json.dumps(converted))
             except BaseException as exc:

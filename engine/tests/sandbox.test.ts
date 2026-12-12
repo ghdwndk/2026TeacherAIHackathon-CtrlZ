@@ -86,7 +86,7 @@ runtime('executePython', () => {
 
   it('bool/None/실수/객체 반환 타입을 구분한다', async () => {
     const r = await executePython(
-      'def a(x): return True\ndef b(x): pass\ndef c(x): return 1.5\ndef d(x): return [1]\ndef e(x): return 2**60\ndef f(x): return float("inf")',
+      'def a(x): return True\ndef b(x): pass\ndef c(x): return 1.5\ndef d(x): return {1: 2}\ndef e(x): return 2**60\ndef f(x): return float("inf")',
       { calls: ['a', 'b', 'c', 'd', 'e', 'f'].map((n) => ({ functionName: n, args: [1] })) },
     );
     expect(r.calls.map((c) => c.type)).toEqual(['bool', 'none', 'float', 'other', 'int', 'float']);

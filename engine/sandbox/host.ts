@@ -13,6 +13,7 @@ import {
 } from './policy';
 import { sanitizeError } from './sanitize';
 import type {
+  EventTally,
   ExecutePythonOptions,
   ExecutePythonResult,
   PythonCall,
@@ -44,6 +45,9 @@ function failure(
     checksReason: null,
     checksByFunction: null,
     callChecksByFunction: [],
+    loops: null,
+    functionCalls: null,
+    callTimesMs: [],
     durationMs,
     ...extra,
     analysis: extra.analysis ?? null,
@@ -71,6 +75,9 @@ interface RawResult {
   checksReason?: string | null;
   checksByFunction?: Record<string, number> | null;
   callChecksByFunction?: Array<Record<string, number>>;
+  loops?: EventTally | null;
+  functionCalls?: EventTally | null;
+  callTimesMs?: number[];
   analysis?: CodeAnalysis;
 }
 
@@ -79,7 +86,11 @@ function validCalls(calls: PythonCall[]): boolean {
     (call) =>
       FUNCTION_NAME.test(call.functionName) &&
       Array.isArray(call.args) &&
-      call.args.every((arg) => ['number', 'boolean', 'string'].includes(typeof arg)),
+      call.args.every(
+        (arg) =>
+          ['number', 'boolean', 'string'].includes(typeof arg) ||
+          (Array.isArray(arg) && arg.length <= 1000 && arg.every((item) => Number.isSafeInteger(item))),
+      ),
   );
 }
 
@@ -180,8 +191,12 @@ export async function executePython(
             calls,
             maxOutputBytes: MAX_OUTPUT_BYTES,
             countChecks: options.countChecks === true,
+            countLoops: options.countLoops === true,
+            countCalls: options.countCalls === true,
+            timeCalls: options.timeCalls === true,
             isolateCalls: options.isolateCalls === true,
             analyzeOnly: options.analyzeOnly === true,
+            reservedNames: options.reservedNames,
           })}\n`,
         );
         return;
@@ -242,6 +257,9 @@ function toResult(payload: string, durationMs: number): ExecutePythonResult {
       checksReason: raw.checksReason ?? null,
       checksByFunction: raw.checksByFunction ?? null,
       callChecksByFunction: raw.callChecksByFunction ?? [],
+      loops: raw.loops ?? null,
+      functionCalls: raw.functionCalls ?? null,
+      callTimesMs: raw.callTimesMs ?? [],
       analysis: raw.analysis ?? null,
       durationMs,
     };
@@ -261,6 +279,9 @@ function toResult(payload: string, durationMs: number): ExecutePythonResult {
       checksReason: raw.checksReason ?? null,
       checksByFunction: raw.checksByFunction ?? null,
       callChecksByFunction: raw.callChecksByFunction ?? [],
+      loops: raw.loops ?? null,
+      functionCalls: raw.functionCalls ?? null,
+      callTimesMs: raw.callTimesMs ?? [],
     },
   );
   return result;
